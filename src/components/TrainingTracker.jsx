@@ -1,12 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, ChevronLeft, ChevronRight, Dumbbell, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { getTodayISO } from '../utils/macros'
-import { getWeekBounds, muscleGroups, shiftDate, summarizeTraining } from '../utils/training'
+import {
+  findSubgroup,
+  getWeekBounds,
+  getMuscleSubgroups,
+  muscleGroups,
+  muscleSubgroups,
+  shiftDate,
+  summarizeTraining,
+} from '../utils/training'
+
+const MuscleViewer3D = lazy(() => import('./MuscleViewer3D'))
 
 const emptyExercise = {
   exercise_name: '',
   muscle_group: muscleGroups[0].key,
+  muscle_subgroup: muscleSubgroups[muscleGroups[0].key][0].key,
   sets_count: 3,
   reps: 10,
   weight_kg: 0,
@@ -25,6 +36,7 @@ export default function TrainingTracker() {
     cardio_minutes_target: 0,
   })
   const [exercise, setExercise] = useState(emptyExercise)
+  const [selectedSubgroup, setSelectedSubgroup] = useState(emptyExercise.muscle_subgroup)
   const [cardio, setCardio] = useState({ activity_name: 'Esteira', duration_minutes: 30 })
   const [entries, setEntries] = useState([])
   const [cardioEntries, setCardioEntries] = useState([])
@@ -128,7 +140,11 @@ export default function TrainingTracker() {
     if (saveError) {
       setError(saveError.message)
     } else {
-      setExercise((current) => ({ ...emptyExercise, muscle_group: current.muscle_group }))
+      setExercise((current) => ({
+        ...emptyExercise,
+        muscle_group: current.muscle_group,
+        muscle_subgroup: current.muscle_subgroup,
+      }))
       await loadData()
     }
     setSaving(false)
@@ -241,26 +257,33 @@ export default function TrainingTracker() {
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {muscleGroups.map(({ key, label }) => (
-            <label key={key} className="space-y-1">
-              <span className="text-xs text-zinc-400">{label} (séries)</span>
-              <input
-                type="number"
-                min="0"
-                max="300"
-                required
-                value={goals.muscle_set_targets[key] ?? 0}
-                onChange={(event) =>
-                  setGoals((current) => ({
-                    ...current,
-                    muscle_set_targets: {
-                      ...current.muscle_set_targets,
-                      [key]: Number(event.target.value),
-                    },
-                  }))
-                }
-                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              />
-            </label>
+            <fieldset key={key} className="col-span-full border-t border-zinc-800 pt-3">
+              <legend className="text-sm font-medium text-zinc-200 mb-2">{label}</legend>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {getMuscleSubgroups(key).map((subgroup) => (
+                  <label key={subgroup.key} className="space-y-1">
+                    <span className="text-xs text-zinc-400">{subgroup.label} (séries)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="300"
+                      required
+                      value={goals.muscle_set_targets[subgroup.key] ?? 0}
+                      onChange={(event) =>
+                        setGoals((current) => ({
+                          ...current,
+                          muscle_set_targets: {
+                            ...current.muscle_set_targets,
+                            [subgroup.key]: Number(event.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           ))}
           <label className="space-y-1">
             <span className="text-xs text-zinc-400">Cardio (sessões/semana)</span>
@@ -309,24 +332,43 @@ export default function TrainingTracker() {
 
       <section className="space-y-3">
         <h3 className="font-semibold">Progresso da semana</h3>
+        <Suspense fallback={<p className="text-sm text-zinc-500">Carregando modelo muscular...</p>}>
+          <MuscleViewer3D
+            summary={summary}
+            selectedSubgroup={selectedSubgroup}
+            onSelect={(key) => {
+              setSelectedSubgroup(key)
+              const subgroup = findSubgroup(key)
+              if (subgroup) {
+                setExercise((current) => ({
+                  ...current,
+                  muscle_group: subgroup.muscleGroup,
+                  muscle_subgroup: subgroup.key,
+                }))
+              }
+            }}
+          />
+        </Suspense>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {summary.muscles.map((muscle) => {
-            const progress = muscle.target > 0 ? Math.min((muscle.sets / muscle.target) * 100, 100) : 0
-            return (
-              <article key={muscle.key} className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-2">
-                <div className="flex justify-between gap-2 text-sm">
-                  <span className="font-medium">{muscle.label}</span>
-                  <span className="text-zinc-400">
-                    {muscle.sets} / {muscle.target || '—'} séries
-                  </span>
-                </div>
-                <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${progress}%` }} />
-                </div>
-                {muscle.target === 0 && <p className="text-[11px] text-zinc-500">Defina uma meta semanal.</p>}
-              </article>
-            )
-          })}
+          {summary.muscles.flatMap((muscle) =>
+            muscle.subgroups.map((subgroup) => {
+              const progress = subgroup.target > 0 ? Math.min((subgroup.sets / subgroup.target) * 100, 100) : 0
+              return (
+                <article key={subgroup.key} className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-2">
+                  <div className="flex justify-between gap-2 text-sm">
+                    <span className="font-medium">{subgroup.label}</span>
+                    <span className="text-zinc-400">
+                      {subgroup.sets} / {subgroup.target || '—'} séries
+                    </span>
+                  </div>
+                  <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
+                    <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${progress}%` }} />
+                  </div>
+                  {subgroup.target === 0 && <p className="text-[11px] text-zinc-500">Defina uma meta semanal.</p>}
+                </article>
+              )
+            })
+          )}
           <article className="bg-cyan-950/40 border border-cyan-900/70 rounded-xl p-4 space-y-2">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Activity className="w-4 h-4 text-cyan-300" />
@@ -393,10 +435,33 @@ export default function TrainingTracker() {
               <span className="text-xs text-zinc-400">Grupo muscular</span>
               <select
                 value={exercise.muscle_group}
-                onChange={(event) => setExercise((current) => ({ ...current, muscle_group: event.target.value }))}
+                onChange={(event) => {
+                  const subgroups = getMuscleSubgroups(event.target.value)
+                  setExercise((current) => ({
+                    ...current,
+                    muscle_group: event.target.value,
+                    muscle_subgroup: subgroups[0]?.key || null,
+                  }))
+                  setSelectedSubgroup(subgroups[0]?.key || '')
+                }}
                 className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
               >
                 {muscleGroups.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-zinc-400">Subgrupo muscular</span>
+              <select
+                value={exercise.muscle_subgroup}
+                onChange={(event) => {
+                  setExercise((current) => ({ ...current, muscle_subgroup: event.target.value }))
+                  setSelectedSubgroup(event.target.value)
+                }}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+              >
+                {getMuscleSubgroups(exercise.muscle_group).map(({ key, label }) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
               </select>
             </label>
             <label className="space-y-1">
@@ -520,12 +585,13 @@ export default function TrainingTracker() {
             {entries.map((entry) => {
               const previous = getPreviousEntry(entry)
               const group = muscleGroups.find(({ key }) => key === entry.muscle_group)
+              const subgroup = findSubgroup(entry.muscle_subgroup)
               return (
                 <div key={entry.id} className="px-4 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">{entry.exercise_name}</p>
                     <p className="text-xs text-zinc-400">
-                      {group?.label} · {formatDate(entry.performed_at)} · {entry.sets_count} × {entry.reps} · {Number(entry.weight_kg)} kg
+                      {subgroup?.label || group?.label} · {formatDate(entry.performed_at)} · {entry.sets_count} × {entry.reps} · {Number(entry.weight_kg)} kg
                     </p>
                     {previous && (
                       <p className="text-[11px] text-zinc-500 mt-1">

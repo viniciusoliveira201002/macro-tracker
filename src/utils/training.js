@@ -13,6 +13,54 @@ export const muscleGroups = [
   { key: 'antebraco', label: 'Antebraço' },
 ]
 
+export const muscleSubgroups = {
+  peito: [
+    { key: 'peitoral_superior', label: 'Peitoral superior' },
+    { key: 'peitoral_medial', label: 'Peitoral medial' },
+    { key: 'peitoral_inferior', label: 'Peitoral inferior' },
+  ],
+  costas: [
+    { key: 'dorsal', label: 'Dorsal' },
+    { key: 'upper_back', label: 'Upper back' },
+    { key: 'eretores_coluna', label: 'Eretor da coluna' },
+    { key: 'trapezio', label: 'Trapézio' },
+  ],
+  ombros: [
+    { key: 'ombro_anterior', label: 'Porção anterior' },
+    { key: 'ombro_medial', label: 'Porção medial' },
+    { key: 'ombro_posterior', label: 'Porção posterior' },
+  ],
+  biceps: [{ key: 'biceps', label: 'Bíceps' }],
+  triceps: [{ key: 'triceps', label: 'Tríceps' }],
+  quadriceps: [{ key: 'quadriceps', label: 'Quadríceps' }],
+  posterior_coxa: [{ key: 'posterior_coxa', label: 'Posterior de coxa' }],
+  gluteos: [{ key: 'gluteos', label: 'Glúteos' }],
+  panturrilhas: [{ key: 'panturrilhas', label: 'Panturrilhas' }],
+  abdomen: [
+    { key: 'abdomen_supra', label: 'Abdômen supra' },
+    { key: 'abdomen_infra', label: 'Abdômen infra' },
+  ],
+  pescoco: [{ key: 'pescoco', label: 'Pescoço' }],
+  antebraco: [
+    { key: 'braquiorradial', label: 'Braquiorradial' },
+    { key: 'flexores_antebraco', label: 'Flexores' },
+    { key: 'extensores_antebraco', label: 'Extensores' },
+    { key: 'pronadores_antebraco', label: 'Pronadores' },
+  ],
+}
+
+export function getMuscleSubgroups(muscleGroup) {
+  return muscleSubgroups[muscleGroup] || []
+}
+
+export function findSubgroup(subgroupKey) {
+  return Object.entries(muscleSubgroups)
+    .flatMap(([muscleGroup, subgroups]) =>
+      subgroups.map((subgroup) => ({ ...subgroup, muscleGroup }))
+    )
+    .find((subgroup) => subgroup.key === subgroupKey)
+}
+
 function formatLocalDate(date) {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -43,10 +91,15 @@ export function shiftDate(dateString, days) {
 
 export function summarizeTraining(entries, cardioEntries, muscleTargets = {}) {
   const setsByMuscle = Object.fromEntries(muscleGroups.map(({ key }) => [key, 0]))
+  const setsBySubgroup = {}
 
   for (const entry of entries) {
     setsByMuscle[entry.muscle_group] =
       (setsByMuscle[entry.muscle_group] || 0) + Number(entry.sets_count)
+    if (entry.muscle_subgroup) {
+      setsBySubgroup[entry.muscle_subgroup] =
+        (setsBySubgroup[entry.muscle_subgroup] || 0) + Number(entry.sets_count)
+    }
   }
 
   return {
@@ -55,6 +108,11 @@ export function summarizeTraining(entries, cardioEntries, muscleTargets = {}) {
       label,
       sets: setsByMuscle[key],
       target: Number(muscleTargets[key] || 0),
+      subgroups: getMuscleSubgroups(key).map((subgroup) => ({
+        ...subgroup,
+        sets: setsBySubgroup[subgroup.key] || 0,
+        target: Number(muscleTargets[subgroup.key] || 0),
+      })),
     })),
     cardioSessions: cardioEntries.length,
     cardioMinutes: cardioEntries.reduce(
