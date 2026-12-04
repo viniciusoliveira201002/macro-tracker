@@ -4,8 +4,11 @@ import { supabase } from '../lib/supabase'
 import { getTodayISO } from '../utils/macros'
 import {
   findSubgroup,
+  findPreviousTrainingSession,
+  createTrainingSetEntries,
   getWeekBounds,
   getMuscleSubgroups,
+  groupTrainingEntries,
   muscleGroups,
   muscleSubgroups,
   shiftDate,
@@ -18,9 +21,7 @@ const emptyExercise = {
   exercise_name: '',
   muscle_group: muscleGroups[0].key,
   muscle_subgroup: muscleSubgroups[muscleGroups[0].key][0].key,
-  sets_count: 3,
-  reps: 10,
-  weight_kg: 0,
+  sets: [{ reps: '', weight_kg: '' }],
 }
 
 function formatDate(dateString) {
@@ -106,6 +107,11 @@ export default function TrainingTracker() {
     () => summarizeTraining(entries, cardioEntries, goals.muscle_set_targets),
     [entries, cardioEntries, goals.muscle_set_targets]
   )
+  const groupedEntries = useMemo(() => groupTrainingEntries(entries), [entries])
+  const groupedHistory = useMemo(
+    () => groupTrainingEntries([...entries, ...previousEntries]),
+    [entries, previousEntries]
+  )
 
   async function saveGoals(event) {
     event.preventDefault()
@@ -132,22 +138,46 @@ export default function TrainingTracker() {
     setSaving(true)
     setError('')
     setNotice('')
-    const { error: saveError } = await supabase.from('training_entries').insert({
-      ...exercise,
-      exercise_name: exercise.exercise_name.trim(),
-      performed_at: selectedDate,
-    })
+    const setEntries = createTrainingSetEntries(
+      exercise,
+      crypto.randomUUID(),
+      selectedDate
+    )
+    const { error: saveError } = await supabase.from('training_entries').insert(setEntries)
     if (saveError) {
       setError(saveError.message)
     } else {
-      setExercise((current) => ({
-        ...emptyExercise,
-        muscle_group: current.muscle_group,
-        muscle_subgroup: current.muscle_subgroup,
-      }))
+      setExercise((current) => ({ ...current, sets: [{ reps: '', weight_kg: '' }] }))
+      setNotice(`${setEntries.length} série(s) registrada(s).`)
       await loadData()
     }
     setSaving(false)
+  }
+
+  function updateSet(index, field, value) {
+    setExercise((current) => ({
+      ...current,
+      sets: current.sets.map((set, setIndex) =>
+        setIndex === index ? { ...set, [field]: value } : set
+      ),
+    }))
+  }
+
+  function addSet() {
+    setExercise((current) => {
+      const lastSet = current.sets[current.sets.length - 1]
+      return {
+        ...current,
+        sets: [...current.sets, { ...lastSet }],
+      }
+    })
+  }
+
+  function removeSet(index) {
+    setExercise((current) => ({
+      ...current,
+      sets: current.sets.filter((_, setIndex) => setIndex !== index),
+    }))
   }
 
   async function addCardio(event) {
@@ -178,22 +208,21 @@ export default function TrainingTracker() {
     }
   }
 
+  async function removeExerciseSession(session) {
+    setError('')
+    const { error: deleteError } = await supabase
+      .from('training_entries')
+      .delete()
+      .in('id', session.entries.map((entry) => entry.id))
+    if (deleteError) {
+      setError(deleteError.message)
+    } else {
+      await loadData()
+    }
+  }
+
   function getPreviousEntry(entry) {
-    const name = entry.exercise_name.trim().toLocaleLowerCase()
-    return [...entries, ...previousEntries]
-      .filter(
-        (candidate) =>
-          candidate.id !== entry.id &&
-          candidate.exercise_name.trim().toLocaleLowerCase() === name &&
-          (candidate.performed_at < entry.performed_at ||
-            (candidate.performed_at === entry.performed_at &&
-              candidate.created_at < entry.created_at))
-      )
-      .sort(
-        (left, right) =>
-          right.performed_at.localeCompare(left.performed_at) ||
-          right.created_at.localeCompare(left.created_at)
-      )[0]
+    return findPreviousTrainingSession(entry, groupedHistory)
   }
 
   return (
@@ -416,7 +445,7 @@ export default function TrainingTracker() {
             <h3 className="font-semibold">Registrar exercício</h3>
           </div>
           <p className="text-xs text-zinc-500">
-            Registre séries iguais juntas ou lance cada série separadamente para variar carga e repetições.
+            Cada linha representa uma série e pode ter repetições e carga diferentes.
           </p>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-400">Exercício</span>
@@ -474,50 +503,64 @@ export default function TrainingTracker() {
                 className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-xs text-zinc-400">Séries (mesma carga e reps)</span>
-              <input
-                type="number"
-                min="1"
-                max="30"
-                required
-                value={exercise.sets_count}
-                onChange={(event) => setExercise((current) => ({ ...current, sets_count: Number(event.target.value) }))}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-zinc-400">Repetições por série</span>
-              <input
-                type="number"
-                min="1"
-                max="100"
-                required
-                value={exercise.reps}
-                onChange={(event) => setExercise((current) => ({ ...current, reps: Number(event.target.value) }))}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="space-y-1 col-span-2">
-              <span className="text-xs text-zinc-400">Carga por série (kg; use 0 para peso corporal)</span>
-              <input
-                type="number"
-                min="0"
-                max="1000"
-                step="0.5"
-                required
-                value={exercise.weight_kg}
-                onChange={(event) => setExercise((current) => ({ ...current, weight_kg: Number(event.target.value) }))}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              />
-            </label>
+          </div>
+          <div className="space-y-2">
+            <div className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 items-center text-xs text-zinc-500">
+              <span>Série</span>
+              <span>Repetições</span>
+              <span>Carga (kg)</span>
+              <span className="w-9" />
+            </div>
+            {exercise.sets.map((set, index) => (
+              <div key={index} className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 items-center">
+                <span className="w-9 text-center text-xs text-zinc-500">{index + 1}</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  required
+                  aria-label={`Repetições da série ${index + 1}`}
+                  value={set.reps}
+                  onChange={(event) => updateSet(index, 'reps', event.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="0.5"
+                  required
+                  aria-label={`Carga da série ${index + 1} em kg`}
+                  value={set.weight_kg}
+                  onChange={(event) => updateSet(index, 'weight_kg', event.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeSet(index)}
+                  disabled={exercise.sets.length === 1}
+                  aria-label={`Remover série ${index + 1}`}
+                  className="w-9 p-2 text-zinc-500 hover:text-rose-400 disabled:opacity-30 disabled:hover:text-zinc-500"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={addSet}
+              disabled={exercise.sets.length >= 30}
+              className="text-sm text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
+            >
+              + Adicionar série
+            </button>
           </div>
           <button
             type="submit"
             disabled={saving || loading}
             className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium px-4 py-2 rounded-lg"
           >
-            {saving ? 'Salvando...' : 'Registrar séries'}
+            {saving ? 'Salvando...' : 'Registrar série(s)'}
           </button>
         </form>
 
@@ -578,32 +621,38 @@ export default function TrainingTracker() {
         </div>
         {loading ? (
           <p className="p-4 text-sm text-zinc-500">Carregando treinos...</p>
-        ) : entries.length === 0 ? (
+        ) : groupedEntries.length === 0 ? (
           <p className="p-4 text-sm text-zinc-500">Nenhum exercício registrado nesta semana.</p>
         ) : (
           <div className="divide-y divide-zinc-800">
-            {entries.map((entry) => {
-              const previous = getPreviousEntry(entry)
-              const group = muscleGroups.find(({ key }) => key === entry.muscle_group)
-              const subgroup = findSubgroup(entry.muscle_subgroup)
+            {groupedEntries.map((session) => {
+              const previous = getPreviousEntry(session)
+              const group = muscleGroups.find(({ key }) => key === session.muscle_group)
+              const subgroup = findSubgroup(session.muscle_subgroup)
+              const formatSets = (sets) => sets
+                .map(({ count, reps, weight_kg }) =>
+                  `${count > 1 ? `${count} × ` : ''}${reps} reps · ${weight_kg} kg`
+                )
+                .join(' / ')
               return (
-                <div key={entry.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                <div key={session.id} className="px-4 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium">{entry.exercise_name}</p>
+                    <p className="text-sm font-medium">{session.exercise_name}</p>
                     <p className="text-xs text-zinc-400">
-                      {subgroup?.label || group?.label} · {formatDate(entry.performed_at)} · {entry.sets_count} × {entry.reps} · {Number(entry.weight_kg)} kg
+                      {subgroup?.label || group?.label} · {formatDate(session.performed_at)} ·{' '}
+                      {session.sets_count} série(s): {formatSets(session.sets)}
                     </p>
                     {previous && (
                       <p className="text-[11px] text-zinc-500 mt-1">
-                        Registro anterior ({formatDate(previous.performed_at)}): {previous.sets_count} × {previous.reps} · {Number(previous.weight_kg)} kg
+                        Registro anterior ({formatDate(previous.performed_at)}): {formatSets(previous.sets)}
                       </p>
                     )}
                   </div>
                   <button
                     type="button"
-                    onClick={() => removeEntry('training_entries', entry.id)}
+                    onClick={() => removeExerciseSession(session)}
                     className="p-2 text-zinc-500 hover:text-rose-400"
-                    aria-label={`Remover ${entry.exercise_name}`}
+                    aria-label={`Remover registro de ${session.exercise_name}`}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

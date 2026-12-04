@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getMuscleSubgroups, getWeekBounds, shiftDate, summarizeTraining } from './training.js'
+import {
+  createTrainingSetEntries,
+  findPreviousTrainingSession,
+  getMuscleSubgroups,
+  getWeekBounds,
+  groupTrainingEntries,
+  shiftDate,
+  summarizeTraining,
+} from './training.js'
 
 test('gets Monday-to-Sunday bounds when the date falls on either end of the week', () => {
   assert.deepEqual(getWeekBounds('2026-12-07'), {
@@ -61,4 +69,103 @@ test('summarizes series by each muscle subgroup and preserves the main-group tot
     'ombro_medial',
     'ombro_posterior',
   ])
+})
+
+test('creates an independent database entry for each set with its own reps and load', () => {
+  const entries = createTrainingSetEntries(
+    {
+      exercise_name: ' Agachamento ',
+      muscle_group: 'quadriceps',
+      muscle_subgroup: 'quadriceps',
+      sets: [
+        { reps: '8', weight_kg: '30' },
+        { reps: '7', weight_kg: '32.5' },
+        { reps: '6', weight_kg: '35' },
+      ],
+    },
+    'session-1',
+    '2026-12-04'
+  )
+
+  assert.deepEqual(entries, [
+    {
+      session_id: 'session-1',
+      set_number: 1,
+      performed_at: '2026-12-04',
+      exercise_name: 'Agachamento',
+      muscle_group: 'quadriceps',
+      muscle_subgroup: 'quadriceps',
+      sets_count: 1,
+      reps: 8,
+      weight_kg: 30,
+    },
+    {
+      session_id: 'session-1',
+      set_number: 2,
+      performed_at: '2026-12-04',
+      exercise_name: 'Agachamento',
+      muscle_group: 'quadriceps',
+      muscle_subgroup: 'quadriceps',
+      sets_count: 1,
+      reps: 7,
+      weight_kg: 32.5,
+    },
+    {
+      session_id: 'session-1',
+      set_number: 3,
+      performed_at: '2026-12-04',
+      exercise_name: 'Agachamento',
+      muscle_group: 'quadriceps',
+      muscle_subgroup: 'quadriceps',
+      sets_count: 1,
+      reps: 6,
+      weight_kg: 35,
+    },
+  ])
+})
+
+test('groups newly recorded sets while keeping legacy aggregate records intact', () => {
+  const sessions = groupTrainingEntries([
+    {
+      id: 'set-1',
+      session_id: 'session-1',
+      set_number: 1,
+      exercise_name: 'Agachamento',
+      sets_count: 1,
+      reps: 8,
+      weight_kg: 30,
+      performed_at: '2026-12-04',
+      created_at: '2026-12-04T10:00:00Z',
+    },
+    {
+      id: 'set-2',
+      session_id: 'session-1',
+      set_number: 2,
+      exercise_name: 'Agachamento',
+      sets_count: 1,
+      reps: 7,
+      weight_kg: 32.5,
+      performed_at: '2026-12-04',
+      created_at: '2026-12-04T10:00:00Z',
+    },
+    {
+      id: 'legacy',
+      exercise_name: 'Agachamento',
+      sets_count: 3,
+      reps: 10,
+      weight_kg: 25,
+      performed_at: '2026-12-03',
+      created_at: '2026-12-03T10:00:00Z',
+    },
+  ])
+
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[0].sets_count, 2)
+  assert.deepEqual(sessions[0].sets, [
+    { set_number: 1, count: 1, reps: 8, weight_kg: 30 },
+    { set_number: 2, count: 1, reps: 7, weight_kg: 32.5 },
+  ])
+  assert.equal(sessions[1].sets_count, 3)
+  assert.equal(sessions[1].sets[0].count, 3)
+  assert.equal(findPreviousTrainingSession(sessions[0], sessions), sessions[1])
 })

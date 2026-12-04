@@ -61,6 +61,73 @@ export function findSubgroup(subgroupKey) {
     .find((subgroup) => subgroup.key === subgroupKey)
 }
 
+export function createTrainingSetEntries(exercise, sessionId, performedAt) {
+  return exercise.sets.map((set, index) => ({
+    session_id: sessionId,
+    set_number: index + 1,
+    performed_at: performedAt,
+    exercise_name: exercise.exercise_name.trim(),
+    muscle_group: exercise.muscle_group,
+    muscle_subgroup: exercise.muscle_subgroup,
+    sets_count: 1,
+    reps: Number(set.reps),
+    weight_kg: Number(set.weight_kg),
+  }))
+}
+
+export function groupTrainingEntries(entries) {
+  const grouped = new Map()
+
+  for (const entry of entries) {
+    const key = entry.session_id || entry.id
+    let session = grouped.get(key)
+    if (!session) {
+      session = {
+        ...entry,
+        id: key,
+        entries: [],
+        sets: [],
+        sets_count: 0,
+      }
+      grouped.set(key, session)
+    }
+
+    const count = Number(entry.sets_count)
+    session.entries.push(entry)
+    session.sets.push({
+      set_number: Number(entry.set_number || 1),
+      count,
+      reps: Number(entry.reps),
+      weight_kg: Number(entry.weight_kg),
+    })
+    session.sets_count += count
+  }
+
+  return [...grouped.values()].map((session) => ({
+    ...session,
+    sets: session.sets.sort((left, right) => left.set_number - right.set_number),
+  }))
+}
+
+export function findPreviousTrainingSession(session, sessions) {
+  const name = session.exercise_name.trim().toLocaleLowerCase()
+  return sessions
+    .filter((candidate) =>
+      candidate.id !== session.id &&
+      candidate.exercise_name.trim().toLocaleLowerCase() === name &&
+      (candidate.performed_at < session.performed_at ||
+        (candidate.performed_at === session.performed_at &&
+          (candidate.created_at < session.created_at ||
+            (candidate.created_at === session.created_at && candidate.id < session.id))))
+    )
+    .sort(
+      (left, right) =>
+        right.performed_at.localeCompare(left.performed_at) ||
+        right.created_at.localeCompare(left.created_at) ||
+        String(right.id).localeCompare(String(left.id))
+    )[0]
+}
+
 function formatLocalDate(date) {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
