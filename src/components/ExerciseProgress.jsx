@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import {
   CartesianGrid,
-  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -12,6 +11,8 @@ import {
 import { TrendingUp } from 'lucide-react'
 import { buildExerciseProgression } from '../utils/training'
 import ExerciseSelect from './ExerciseSelect'
+import { ChartTooltip, LegendRow } from './charts/ChartKit'
+import { axisProps, chartColors, chartMargin, formatNumber, gridProps, lineProps } from './charts/chartTheme'
 
 function formatDate(dateString) {
   return new Date(`${dateString}T12:00:00`).toLocaleDateString('pt-BR')
@@ -103,28 +104,40 @@ export default function ExerciseProgress({ exercises, exerciseId, onExerciseChan
           </div>
 
           {progression.length > 1 && (
-            <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={chartData} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
-                <CartesianGrid stroke="#27272a" strokeDasharray="3 3" />
-                <XAxis dataKey="label" stroke="#71717a" tick={{ fontSize: 11 }} />
-                <YAxis stroke="#71717a" tick={{ fontSize: 11 }} width={42} unit="kg" domain={['auto', 'auto']} />
-                <Tooltip
-                  contentStyle={{ background: '#18181b', border: '1px solid #3f3f46', borderRadius: 8 }}
-                  labelFormatter={(_, payload) => payload?.[0]?.payload?.date || ''}
-                  formatter={(value) => `${value} kg`}
-                />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Line type="monotone" dataKey="Maior carga" stroke="#34d399" strokeWidth={2} dot={{ r: 3 }} />
-                <Line
-                  type="monotone"
-                  dataKey="1RM estimado"
-                  stroke="#38bdf8"
-                  strokeWidth={2}
-                  strokeDasharray="4 3"
-                  dot={{ r: 3 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            <div className="space-y-2">
+              <LegendRow
+                items={[
+                  { label: 'Maior carga', color: chartColors.series[0] },
+                  { label: '1RM estimado', color: chartColors.series[1], dashed: true },
+                ]}
+              />
+              <ResponsiveContainer width="100%" height={240}>
+                <LineChart data={chartData} margin={chartMargin}>
+                  <CartesianGrid {...gridProps} />
+                  <XAxis dataKey="label" {...axisProps} minTickGap={16} />
+                  <YAxis {...axisProps} width={48} domain={['auto', 'auto']} tickFormatter={(value) => `${formatNumber(value)} kg`} />
+                  <Tooltip
+                    content={
+                      <ChartTooltip
+                        title={(datum) => datum.date}
+                        rows={(datum) => [
+                          { label: 'Maior carga', value: `${formatNumber(datum['Maior carga'], 1)} kg`, color: chartColors.series[0] },
+                          { label: '1RM estimado', value: `${formatNumber(datum['1RM estimado'], 1)} kg`, color: chartColors.series[1] },
+                        ]}
+                      />
+                    }
+                  />
+                  <Line type="monotone" dataKey="Maior carga" stroke={chartColors.series[0]} {...lineProps} />
+                  <Line
+                    type="monotone"
+                    dataKey="1RM estimado"
+                    stroke={chartColors.series[1]}
+                    strokeDasharray="5 4"
+                    {...lineProps}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
           )}
 
           <div className="divide-y divide-zinc-800 border border-zinc-800 rounded-lg max-h-72 overflow-y-auto">

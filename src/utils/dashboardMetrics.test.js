@@ -42,3 +42,25 @@ test('aggregates daily intake and applies the latest effective goal', () => {
   assert.equal(day.weightKg, 72.5)
   assert.equal(day.calorieTarget, 2000)
 })
+
+test('carries the latest weight forward to compute protein per kg and exposes calf', () => {
+  const days = buildDashboardSeries({
+    dates: ['2026-12-01', '2026-12-02'],
+    logs: [
+      { log_date: '2026-12-02', calculated_kcal: 2000, calculated_prot: 160, calculated_carb: 200, calculated_fat: 60 },
+    ],
+    waterLogs: [],
+    measurements: [
+      { recorded_at: '2026-11-15', created_at: '1', weight_kg: 80, calf_cm: 38 },
+      { recorded_at: '2026-12-01', created_at: '2', weight_kg: 79, calf_cm: 38.5 },
+    ],
+    goals: [],
+    waterGoalMl: 3000,
+  })
+
+  assert.equal(days[0].calfCm, 38.5)
+  assert.equal(days[0].proteinPerKg, null)
+  assert.equal(days[1].calfCm, null)
+  assert.equal(days[1].currentWeightKg, 79)
+  assert.equal(days[1].proteinPerKg, 2.03)
+})

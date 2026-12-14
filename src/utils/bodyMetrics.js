@@ -1,3 +1,25 @@
+// Circunferências registradas na aba Medidas. `column` é o nome no banco e
+// `seriesKey` o nome usado nas séries dos gráficos e relatórios.
+export const circumferenceFields = [
+  { column: 'waist_cm', seriesKey: 'waistCm', label: 'Cintura' },
+  { column: 'hip_cm', seriesKey: 'hipCm', label: 'Quadril' },
+  { column: 'chest_cm', seriesKey: 'chestCm', label: 'Peito' },
+  { column: 'arm_cm', seriesKey: 'armCm', label: 'Braço' },
+  { column: 'thigh_cm', seriesKey: 'thighCm', label: 'Coxa' },
+  { column: 'calf_cm', seriesKey: 'calfCm', label: 'Panturrilha' },
+]
+
+export const bodyMetricFields = [
+  { column: 'weight_kg', seriesKey: 'weightKg', label: 'Peso', unit: 'kg' },
+  ...circumferenceFields.map((field) => ({ ...field, unit: 'cm' })),
+]
+
+export const bodyMeasurementColumns = [
+  'recorded_at',
+  'created_at',
+  ...bodyMetricFields.map((field) => field.column),
+].join(', ')
+
 const activityFactors = {
   sedentary: 1.2,
   light: 1.375,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { calculateDailyTargets } from '../utils/bodyMetrics'
+import { calculateDailyTargets, circumferenceFields } from '../utils/bodyMetrics'
 import { getTodayISO } from '../utils/macros'
 
 const emptyProfile = {
@@ -12,26 +12,23 @@ const emptyProfile = {
   water_goal_ml: 5000,
 }
 
-const measurementFields = [
-  { key: 'waist_cm', label: 'Cintura (cm)' },
-  { key: 'hip_cm', label: 'Quadril (cm)' },
-  { key: 'chest_cm', label: 'Peito (cm)' },
-  { key: 'arm_cm', label: 'Braço (cm)' },
-  { key: 'thigh_cm', label: 'Coxa (cm)' },
-]
+const measurementFields = circumferenceFields.map((field) => ({
+  key: field.column,
+  label: `${field.label} (cm)`,
+}))
+
+function createEmptyMeasurementForm() {
+  return {
+    recorded_at: getTodayISO(),
+    weight_kg: '',
+    ...Object.fromEntries(measurementFields.map((field) => [field.key, ''])),
+  }
+}
 
 export default function BodyMeasurements({ onGoalsChanged }) {
   const [profile, setProfile] = useState(emptyProfile)
   const [measurements, setMeasurements] = useState([])
-  const [measurementForm, setMeasurementForm] = useState({
-    recorded_at: getTodayISO(),
-    weight_kg: '',
-    waist_cm: '',
-    hip_cm: '',
-    chest_cm: '',
-    arm_cm: '',
-    thigh_cm: '',
-  })
+  const [measurementForm, setMeasurementForm] = useState(createEmptyMeasurementForm)
   const [loading, setLoading] = useState(true)
   const [savingProfile, setSavingProfile] = useState(false)
   const [savingMeasurement, setSavingMeasurement] = useState(false)
@@ -139,11 +136,12 @@ export default function BodyMeasurements({ onGoalsChanged }) {
       const parameters = {
         p_recorded_at: measurementForm.recorded_at,
         p_weight_kg: Number(measurementForm.weight_kg),
-        p_waist_cm: measurementForm.waist_cm ? Number(measurementForm.waist_cm) : null,
-        p_hip_cm: measurementForm.hip_cm ? Number(measurementForm.hip_cm) : null,
-        p_chest_cm: measurementForm.chest_cm ? Number(measurementForm.chest_cm) : null,
-        p_arm_cm: measurementForm.arm_cm ? Number(measurementForm.arm_cm) : null,
-        p_thigh_cm: measurementForm.thigh_cm ? Number(measurementForm.thigh_cm) : null,
+        ...Object.fromEntries(
+          measurementFields.map((field) => [
+            `p_${field.key}`,
+            measurementForm[field.key] ? Number(measurementForm[field.key]) : null,
+          ])
+        ),
         p_calories: targets.calories,
         p_protein: targets.protein,
         p_carbs: targets.carbs,
@@ -152,15 +150,7 @@ export default function BodyMeasurements({ onGoalsChanged }) {
       const { error: saveError } = await supabase.rpc('record_body_measurement', parameters)
       if (saveError) throw saveError
 
-      setMeasurementForm({
-        recorded_at: getTodayISO(),
-        weight_kg: '',
-        waist_cm: '',
-        hip_cm: '',
-        chest_cm: '',
-        arm_cm: '',
-        thigh_cm: '',
-      })
+      setMeasurementForm(createEmptyMeasurementForm())
       setNotice(`Registro salvo. TMB estimada: ${targets.bmr} kcal; metas atualizadas.`)
       setLoading(true)
       await loadData()
@@ -348,7 +338,7 @@ export default function BodyMeasurements({ onGoalsChanged }) {
           <p className="p-4 text-sm text-zinc-500">Ainda não há registros de peso.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[650px] text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead className="text-xs text-zinc-400 bg-zinc-950/60">
                 <tr>
                   <th className="text-left font-medium px-4 py-3">Data</th>

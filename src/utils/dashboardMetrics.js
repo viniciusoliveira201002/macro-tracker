@@ -1,3 +1,4 @@
+import { bodyMetricFields } from './bodyMetrics.js'
 import { getTodayISO } from './macros.js'
 
 function shiftDate(dateValue, offset) {
@@ -44,9 +45,18 @@ export function buildDashboardSeries({
     dailyWater.set(entry.log_date, (dailyWater.get(entry.log_date) || 0) + Number(entry.amount_ml))
   }
 
-  for (const entry of measurements) {
+  // As medidas podem incluir registros anteriores ao período: eles servem para
+  // saber o peso vigente no início (usado na proteína por kg).
+  const sortedMeasurements = [...measurements].sort(
+    (a, b) =>
+      a.recorded_at.localeCompare(b.recorded_at) ||
+      String(a.created_at).localeCompare(String(b.created_at))
+  )
+  for (const entry of sortedMeasurements) {
     dailyMeasurements.set(entry.recorded_at, entry)
   }
+  let measurementIndex = 0
+  let currentWeight = null
 
   let goalIndex = 0
   let activeGoal = null
@@ -57,8 +67,22 @@ export function buildDashboardSeries({
       goalIndex += 1
     }
 
+    while (
+      measurementIndex < sortedMeasurements.length &&
+      sortedMeasurements[measurementIndex].recorded_at <= date
+    ) {
+      currentWeight = Number(sortedMeasurements[measurementIndex].weight_kg)
+      measurementIndex += 1
+    }
+
     const totals = dailyTotals.get(date) || { calories: 0, protein: 0, carbs: 0, fat: 0 }
     const measurement = dailyMeasurements.get(date)
+    const bodyValues = Object.fromEntries(
+      bodyMetricFields.map(({ column, seriesKey }) => [
+        seriesKey,
+        measurement?.[column] == null ? null : Number(measurement[column]),
+      ])
+    )
 
     return {
       date,
@@ -73,12 +97,12 @@ export function buildDashboardSeries({
       fatTarget: activeGoal ? Number(activeGoal.fat) : null,
       waterLiters: (dailyWater.get(date) || 0) / 1000,
       waterGoalLiters: Number(waterGoalMl) / 1000,
-      weightKg: measurement ? Number(measurement.weight_kg) : null,
-      waistCm: measurement?.waist_cm == null ? null : Number(measurement.waist_cm),
-      hipCm: measurement?.hip_cm == null ? null : Number(measurement.hip_cm),
-      chestCm: measurement?.chest_cm == null ? null : Number(measurement.chest_cm),
-      armCm: measurement?.arm_cm == null ? null : Number(measurement.arm_cm),
-      thighCm: measurement?.thigh_cm == null ? null : Number(measurement.thigh_cm),
+      currentWeightKg: currentWeight,
+      proteinPerKg:
+        currentWeight && totals.protein > 0
+          ? Number((totals.protein / currentWeight).toFixed(2))
+          : null,
+      ...bodyValues,
     }
   })
 }

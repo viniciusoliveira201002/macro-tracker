@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   List,
   ChevronDown,
+  FileText,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
 import { calculateItemMacros, getTodayISO } from './utils/macros'
@@ -26,6 +27,7 @@ import HydrationTracker from './components/HydrationTracker'
 import TrainingTracker from './components/TrainingTracker'
 
 const Dashboard = lazy(() => import('./components/Dashboard'))
+const Reports = lazy(() => import('./components/Reports'))
 
 export default function App() {
   const [session, setSession] = useState(null)
@@ -486,8 +488,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 pb-16">
-      <header className="border-b border-zinc-800 bg-zinc-900/80 sticky top-0 z-10 backdrop-blur">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 pb-16 print:bg-white print:pb-0">
+      <header className="border-b border-zinc-800 bg-zinc-900/80 sticky top-0 z-10 backdrop-blur print:hidden">
         <div className="max-w-4xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Utensils className="w-6 h-6 text-emerald-400" />
@@ -532,6 +534,16 @@ export default function App() {
                 <BarChart3 className="w-4 h-4" />
                 Visão geral
               </button>
+              <button
+                onClick={() => {
+                  setActiveTab('reports')
+                  setEditingGoal(false)
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm ${activeTab === 'reports' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'}`}
+              >
+                <FileText className="w-4 h-4" />
+                Relatórios
+              </button>
             </nav>
 
             {activeTab === 'meals' && (
@@ -574,7 +586,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 pt-6 space-y-6">
+      <main className="max-w-4xl mx-auto px-4 pt-6 space-y-6 print:max-w-none print:p-0">
         {appError && (
           <p role="alert" className="bg-rose-950/60 border border-rose-900 rounded-lg p-3 text-sm text-rose-300">
             {appError}
@@ -591,6 +603,16 @@ export default function App() {
             }
           >
             <Dashboard />
+          </Suspense>
+        ) : activeTab === 'reports' ? (
+          <Suspense
+            fallback={
+              <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-10 text-center text-sm text-zinc-500">
+                Carregando relatórios...
+              </div>
+            }
+          >
+            <Reports />
           </Suspense>
         ) : activeTab === 'training' ? (
           <TrainingTracker />
