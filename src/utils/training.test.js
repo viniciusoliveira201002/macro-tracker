@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   createTrainingSetEntries,
+  buildExerciseProgression,
+  estimateOneRepMax,
   findPreviousTrainingSession,
+  findSimilarExercises,
   getMuscleSubgroups,
   getWeekBounds,
   groupTrainingEntries,
@@ -74,6 +77,7 @@ test('summarizes series by each muscle subgroup and preserves the main-group tot
 test('creates an independent database entry for each set with its own reps and load', () => {
   const entries = createTrainingSetEntries(
     {
+      exercise_id: 'exercise-1',
       exercise_name: ' Agachamento ',
       muscle_group: 'quadriceps',
       muscle_subgroup: 'quadriceps',
@@ -90,6 +94,7 @@ test('creates an independent database entry for each set with its own reps and l
   assert.deepEqual(entries, [
     {
       session_id: 'session-1',
+      exercise_id: 'exercise-1',
       set_number: 1,
       performed_at: '2026-12-04',
       exercise_name: 'Agachamento',
@@ -101,6 +106,7 @@ test('creates an independent database entry for each set with its own reps and l
     },
     {
       session_id: 'session-1',
+      exercise_id: 'exercise-1',
       set_number: 2,
       performed_at: '2026-12-04',
       exercise_name: 'Agachamento',
@@ -112,6 +118,7 @@ test('creates an independent database entry for each set with its own reps and l
     },
     {
       session_id: 'session-1',
+      exercise_id: 'exercise-1',
       set_number: 3,
       performed_at: '2026-12-04',
       exercise_name: 'Agachamento',
@@ -129,6 +136,7 @@ test('groups newly recorded sets while keeping legacy aggregate records intact',
     {
       id: 'set-1',
       session_id: 'session-1',
+      exercise_id: 'exercise-1',
       set_number: 1,
       exercise_name: 'Agachamento',
       sets_count: 1,
@@ -140,6 +148,7 @@ test('groups newly recorded sets while keeping legacy aggregate records intact',
     {
       id: 'set-2',
       session_id: 'session-1',
+      exercise_id: 'exercise-1',
       set_number: 2,
       exercise_name: 'Agachamento',
       sets_count: 1,
@@ -168,4 +177,46 @@ test('groups newly recorded sets while keeping legacy aggregate records intact',
   assert.equal(sessions[1].sets_count, 3)
   assert.equal(sessions[1].sets[0].count, 3)
   assert.equal(findPreviousTrainingSession(sessions[0], sessions), sessions[1])
+})
+
+test('finds catalog exercises with similar names ignoring accents and case', () => {
+  const catalog = [
+    { id: '1', name: 'Supino inclinado com halteres' },
+    { id: '2', name: 'Agachamento livre' },
+    { id: '3', name: 'Supino reto' },
+  ]
+  assert.deepEqual(
+    findSimilarExercises('supino INCLINADO', catalog).map(({ id }) => id),
+    ['1']
+  )
+  assert.deepEqual(findSimilarExercises('Agachamento livre', catalog).map(({ id }) => id), ['2'])
+  assert.deepEqual(findSimilarExercises('Re', catalog), [])
+})
+
+test('matches previous sessions by exercise id when available', () => {
+  const sessions = [
+    { id: 'a', exercise_id: 'x', exercise_name: 'Supino', performed_at: '2026-12-01', created_at: '1' },
+    { id: 'b', exercise_id: 'y', exercise_name: 'Supino', performed_at: '2026-12-02', created_at: '1' },
+  ]
+  const current = { id: 'c', exercise_id: 'x', exercise_name: 'Supino', performed_at: '2026-12-03', created_at: '1' }
+  assert.equal(findPreviousTrainingSession(current, sessions).id, 'a')
+})
+
+test('estimates one-rep max with the Epley formula', () => {
+  assert.equal(estimateOneRepMax(100, 1), 100)
+  assert.equal(estimateOneRepMax(100, 10), 133.3)
+  assert.equal(estimateOneRepMax(0, 10), 0)
+})
+
+test('builds per-session progression sorted by date', () => {
+  const progression = buildExerciseProgression([
+    { id: '3', session_id: 's2', performed_at: '2026-12-08', created_at: 'b', set_number: 1, sets_count: 1, reps: 8, weight_kg: 32.5 },
+    { id: '1', session_id: 's1', performed_at: '2026-12-01', created_at: 'a', set_number: 1, sets_count: 1, reps: 10, weight_kg: 30 },
+    { id: '2', session_id: 's1', performed_at: '2026-12-01', created_at: 'a', set_number: 2, sets_count: 1, reps: 8, weight_kg: 30 },
+  ])
+  assert.deepEqual(progression.map(({ id }) => id), ['s1', 's2'])
+  assert.equal(progression[0].topWeight, 30)
+  assert.equal(progression[0].topWeightReps, 10)
+  assert.equal(progression[0].volume, 540)
+  assert.equal(progression[1].estimatedOneRepMax, 41.2)
 })

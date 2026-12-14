@@ -64,6 +64,7 @@ export function findSubgroup(subgroupKey) {
 export function createTrainingSetEntries(exercise, sessionId, performedAt) {
   return exercise.sets.map((set, index) => ({
     session_id: sessionId,
+    exercise_id: exercise.exercise_id || null,
     set_number: index + 1,
     performed_at: performedAt,
     exercise_name: exercise.exercise_name.trim(),
@@ -109,12 +110,16 @@ export function groupTrainingEntries(entries) {
   }))
 }
 
+function isSameExercise(left, right) {
+  if (left.exercise_id && right.exercise_id) return left.exercise_id === right.exercise_id
+  return normalizeExerciseName(left.exercise_name) === normalizeExerciseName(right.exercise_name)
+}
+
 export function findPreviousTrainingSession(session, sessions) {
-  const name = session.exercise_name.trim().toLocaleLowerCase()
   return sessions
     .filter((candidate) =>
       candidate.id !== session.id &&
-      candidate.exercise_name.trim().toLocaleLowerCase() === name &&
+      isSameExercise(candidate, session) &&
       (candidate.performed_at < session.performed_at ||
         (candidate.performed_at === session.performed_at &&
           (candidate.created_at < session.created_at ||
@@ -187,4 +192,73 @@ export function summarizeTraining(entries, cardioEntries, muscleTargets = {}) {
       0
     ),
   }
+}
+
+export function normalizeExerciseName(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// Exercícios do catálogo com nome igual ou contido no nome digitado (ou vice-versa),
+// ignorando acentos e maiúsculas. Ajuda a evitar "Supino inclinado" e
+// "Supino inclinado com halteres" duplicados por engano.
+export function findSimilarExercises(name, exercises) {
+  const normalized = normalizeExerciseName(name)
+  if (normalized.length < 3) return []
+  return exercises.filter((exercise) => {
+    const candidate = normalizeExerciseName(exercise.name)
+    return candidate.includes(normalized) || normalized.includes(candidate)
+  })
+}
+
+export function findExerciseByName(name, exercises) {
+  const normalized = normalizeExerciseName(name)
+  return exercises.find((exercise) => normalizeExerciseName(exercise.name) === normalized)
+}
+
+// 1RM estimado pela fórmula de Epley.
+export function estimateOneRepMax(weightKg, reps) {
+  const weight = Number(weightKg)
+  const count = Number(reps)
+  if (!(weight > 0) || !(count > 0)) return 0
+  if (count === 1) return weight
+  return Number((weight * (1 + count / 30)).toFixed(1))
+}
+
+export function buildExerciseProgression(entries) {
+  return groupTrainingEntries(entries)
+    .map((session) => {
+      let topWeight = 0
+      let topWeightReps = 0
+      let bestOneRepMax = 0
+      let volume = 0
+      for (const set of session.sets) {
+        if (set.weight_kg > topWeight || (set.weight_kg === topWeight && set.reps > topWeightReps)) {
+          topWeight = set.weight_kg
+          topWeightReps = set.reps
+        }
+        bestOneRepMax = Math.max(bestOneRepMax, estimateOneRepMax(set.weight_kg, set.reps))
+        volume += set.count * set.reps * set.weight_kg
+      }
+      return {
+        id: session.id,
+        performed_at: session.performed_at,
+        created_at: session.created_at,
+        sets: session.sets,
+        sets_count: session.sets_count,
+        topWeight,
+        topWeightReps,
+        estimatedOneRepMax: bestOneRepMax,
+        volume: Number(volume.toFixed(1)),
+      }
+    })
+    .sort(
+      (left, right) =>
+        left.performed_at.localeCompare(right.performed_at) ||
+        String(left.created_at).localeCompare(String(right.created_at))
+    )
 }

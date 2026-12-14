@@ -1,8 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, ChevronLeft, ChevronRight, Dumbbell, Trash2 } from 'lucide-react'
+import { Activity, AlertTriangle, ChevronLeft, ChevronRight, Dumbbell, Repeat, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { getTodayISO } from '../utils/macros'
 import {
+  buildExerciseProgression,
+  findExerciseByName,
+  findSimilarExercises,
   findSubgroup,
   findPreviousTrainingSession,
   createTrainingSetEntries,
@@ -15,9 +18,14 @@ import {
   summarizeTraining,
 } from '../utils/training'
 
+import ExerciseSelect, { NEW_EXERCISE } from './ExerciseSelect'
+import ExerciseCatalog from './ExerciseCatalog'
+
 const MuscleViewer3D = lazy(() => import('./MuscleViewer3D'))
+const ExerciseProgress = lazy(() => import('./ExerciseProgress'))
 
 const emptyExercise = {
+  exercise_id: '',
   exercise_name: '',
   muscle_group: muscleGroups[0].key,
   muscle_subgroup: muscleSubgroups[muscleGroups[0].key][0].key,
@@ -47,6 +55,54 @@ export default function TrainingTracker() {
   const [savingGoals, setSavingGoals] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [exercises, setExercises] = useState([])
+  const [progressExerciseId, setProgressExerciseId] = useState('')
+  const [progressEntries, setProgressEntries] = useState([])
+  const [progressLoading, setProgressLoading] = useState(false)
+  const [progressVersion, setProgressVersion] = useState(0)
+
+  const loadExercises = useCallback(async () => {
+    const { data, error: loadError } = await supabase
+      .from('exercises')
+      .select('*, training_entries(count)')
+      .order('name', { ascending: true })
+    if (loadError) {
+      setError(`Catálogo de exercícios indisponível: ${loadError.message}`)
+      return []
+    }
+    setExercises(data || [])
+    return data || []
+  }, [])
+
+  useEffect(() => {
+    loadExercises()
+  }, [loadExercises])
+
+  useEffect(() => {
+    if (!progressExerciseId) return
+    let active = true
+    async function loadProgress() {
+      setProgressLoading(true)
+      const { data, error: loadError } = await supabase
+        .from('training_entries')
+        .select('*')
+        .eq('exercise_id', progressExerciseId)
+        .order('performed_at', { ascending: true })
+        .order('created_at', { ascending: true })
+        .limit(2000)
+      if (!active) return
+      if (loadError) {
+        setError(loadError.message)
+      } else {
+        setProgressEntries(data || [])
+      }
+      setProgressLoading(false)
+    }
+    loadProgress()
+    return () => {
+      active = false
+    }
+  }, [progressExerciseId, progressVersion])
 
   const loadData = useCallback(async () => {
     const [goalsResult, entriesResult, cardioResult, previousResult] = await Promise.all([
@@ -133,25 +189,129 @@ export default function TrainingTracker() {
     setSavingGoals(false)
   }
 
+  const isNewExercise = exercise.exercise_id === NEW_EXERCISE
+  const selectedCatalogExercise = exercises.find(({ id }) => id === exercise.exercise_id)
+  const similarExercises = useMemo(
+    () => (isNewExercise ? findSimilarExercises(exercise.exercise_name, exercises) : []),
+    [isNewExercise, exercise.exercise_name, exercises]
+  )
+  const lastSelectedSession = useMemo(() => {
+    if (!selectedCatalogExercise || progressExerciseId !== selectedCatalogExercise.id) return null
+    return buildExerciseProgression(progressEntries).at(-1) || null
+  }, [selectedCatalogExercise, progressExerciseId, progressEntries])
+
+  function selectExercise(id) {
+    setNotice('')
+    if (id === NEW_EXERCISE) {
+      setExercise((current) => ({ ...current, exercise_id: NEW_EXERCISE, exercise_name: '' }))
+      return
+    }
+    const found = exercises.find((item) => item.id === id)
+    if (!found) return
+    setExercise((current) => ({
+      ...current,
+      exercise_id: found.id,
+      exercise_name: found.name,
+      muscle_group: found.muscle_group,
+      muscle_subgroup: found.muscle_subgroup,
+    }))
+    if (found.muscle_subgroup) setSelectedSubgroup(found.muscle_subgroup)
+    setProgressExerciseId(found.id)
+  }
+
+  function repeatLastSets() {
+    if (!lastSelectedSession) return
+    setExercise((current) => ({
+      ...current,
+      sets: lastSelectedSession.sets.flatMap(({ count, reps, weight_kg }) =>
+        Array.from({ length: Math.max(1, count) }, () => ({ reps, weight_kg }))
+      ).slice(0, 30),
+    }))
+  }
+
   async function addExercise(event) {
     event.preventDefault()
     setSaving(true)
     setError('')
     setNotice('')
+
+    let catalogExercise = selectedCatalogExercise
+    if (isNewExercise) {
+      const name = exercise.exercise_name.trim()
+      catalogExercise = findExerciseByName(name, exercises)
+      if (!catalogExercise) {
+        const { data, error: createError } = await supabase
+          .from('exercises')
+          .insert({
+            name,
+            muscle_group: exercise.muscle_group,
+            muscle_subgroup: exercise.muscle_subgroup || null,
+          })
+          .select()
+          .single()
+        if (createError) {
+          setError(
+            createError.code === '23505'
+              ? 'Já existe um exercício com esse nome. Selecione-o na lista.'
+              : createError.message
+          )
+          setSaving(false)
+          return
+        }
+        catalogExercise = data
+      }
+    }
+
+    if (!catalogExercise) {
+      setError('Selecione um exercício do catálogo ou cadastre um novo.')
+      setSaving(false)
+      return
+    }
+
     const setEntries = createTrainingSetEntries(
-      exercise,
+      {
+        ...exercise,
+        exercise_id: catalogExercise.id,
+        exercise_name: catalogExercise.name,
+        muscle_group: catalogExercise.muscle_group,
+        muscle_subgroup: catalogExercise.muscle_subgroup,
+      },
       crypto.randomUUID(),
       selectedDate
     )
     const { error: saveError } = await supabase.from('training_entries').insert(setEntries)
     if (saveError) {
       setError(saveError.message)
+      if (isNewExercise) await loadExercises()
     } else {
-      setExercise((current) => ({ ...current, sets: [{ reps: '', weight_kg: '' }] }))
-      setNotice(`${setEntries.length} série(s) registrada(s).`)
-      await loadData()
+      setExercise((current) => ({
+        ...current,
+        exercise_id: catalogExercise.id,
+        exercise_name: catalogExercise.name,
+        muscle_group: catalogExercise.muscle_group,
+        muscle_subgroup: catalogExercise.muscle_subgroup,
+        sets: [{ reps: '', weight_kg: '' }],
+      }))
+      setNotice(`${setEntries.length} série(s) de ${catalogExercise.name} registrada(s).`)
+      setProgressExerciseId(catalogExercise.id)
+      setProgressVersion((version) => version + 1)
+      await Promise.all([loadData(), loadExercises()])
     }
     setSaving(false)
+  }
+
+  async function refreshAfterCatalogChange() {
+    const latest = await loadExercises()
+    const stillExists = (id) => latest.some((item) => item.id === id)
+    if (exercise.exercise_id && exercise.exercise_id !== NEW_EXERCISE && !stillExists(exercise.exercise_id)) {
+      setExercise((current) => ({ ...current, exercise_id: '', exercise_name: '' }))
+    }
+    if (progressExerciseId && !stillExists(progressExerciseId)) {
+      setProgressExerciseId('')
+      setProgressEntries([])
+    }
+    setProgressVersion((version) => version + 1)
+    await loadData()
   }
 
   function updateSet(index, field, value) {
@@ -217,7 +377,8 @@ export default function TrainingTracker() {
     if (deleteError) {
       setError(deleteError.message)
     } else {
-      await loadData()
+      setProgressVersion((version) => version + 1)
+      await Promise.all([loadData(), loadExercises()])
     }
   }
 
@@ -368,7 +529,8 @@ export default function TrainingTracker() {
             onSelect={(key) => {
               setSelectedSubgroup(key)
               const subgroup = findSubgroup(key)
-              if (subgroup) {
+              // Exercícios do catálogo já definem o músculo; só ajusta ao cadastrar um novo.
+              if (subgroup && (isNewExercise || !exercise.exercise_id)) {
                 setExercise((current) => ({
                   ...current,
                   muscle_group: subgroup.muscleGroup,
@@ -449,50 +611,120 @@ export default function TrainingTracker() {
           </p>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-400">Exercício</span>
-            <input
-              type="text"
+            <ExerciseSelect
+              exercises={exercises}
+              value={exercise.exercise_id}
+              onChange={selectExercise}
+              placeholder="Selecione um exercício"
+              allowNew
               required
-              maxLength="100"
-              value={exercise.exercise_name}
-              onChange={(event) => setExercise((current) => ({ ...current, exercise_name: event.target.value }))}
-              placeholder="Ex.: Supino reto"
-              className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
             />
           </label>
+          {isNewExercise && (
+            <div className="space-y-2">
+              <label className="block space-y-1">
+                <span className="text-xs text-zinc-400">Nome do novo exercício</span>
+                <input
+                  type="text"
+                  required
+                  maxLength="100"
+                  autoFocus
+                  value={exercise.exercise_name}
+                  onChange={(event) => setExercise((current) => ({ ...current, exercise_name: event.target.value }))}
+                  placeholder="Ex.: Supino inclinado com halteres"
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                />
+              </label>
+              {similarExercises.length > 0 && (
+                <div className="bg-amber-950/40 border border-amber-900/70 rounded-lg p-2.5 space-y-2">
+                  <p className="flex items-center gap-1.5 text-xs text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Já existe(m) exercício(s) parecido(s). É algum destes?
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {similarExercises.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectExercise(item.id)}
+                        className="text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-full px-2.5 py-1"
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {selectedCatalogExercise && (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs space-y-1.5">
+              <p className="text-zinc-400">
+                {findSubgroup(selectedCatalogExercise.muscle_subgroup)?.label ||
+                  muscleGroups.find(({ key }) => key === selectedCatalogExercise.muscle_group)?.label}
+              </p>
+              {lastSelectedSession ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-zinc-300">
+                    Último ({formatDate(lastSelectedSession.performed_at)}):{' '}
+                    {lastSelectedSession.sets
+                      .map(({ count, reps, weight_kg }) => `${count > 1 ? `${count} × ` : ''}${reps}×${weight_kg}kg`)
+                      .join(' / ')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={repeatLastSets}
+                    className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    Repetir séries
+                  </button>
+                </div>
+              ) : progressLoading ? (
+                <p className="text-zinc-500">Carregando último registro...</p>
+              ) : (
+                <p className="text-zinc-500">Primeiro registro deste exercício.</p>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="text-xs text-zinc-400">Grupo muscular</span>
-              <select
-                value={exercise.muscle_group}
-                onChange={(event) => {
-                  const subgroups = getMuscleSubgroups(event.target.value)
-                  setExercise((current) => ({
-                    ...current,
-                    muscle_group: event.target.value,
-                    muscle_subgroup: subgroups[0]?.key || null,
-                  }))
-                  setSelectedSubgroup(subgroups[0]?.key || '')
-                }}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              >
-                {muscleGroups.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-zinc-400">Subgrupo muscular</span>
-              <select
-                value={exercise.muscle_subgroup}
-                onChange={(event) => {
-                  setExercise((current) => ({ ...current, muscle_subgroup: event.target.value }))
-                  setSelectedSubgroup(event.target.value)
-                }}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              >
-                {getMuscleSubgroups(exercise.muscle_group).map(({ key, label }) => (
-                  <option key={key} value={key}>{label}</option>
-                ))}
-              </select>
-            </label>
+            {isNewExercise && (
+              <>
+                <label className="space-y-1">
+                  <span className="text-xs text-zinc-400">Grupo muscular</span>
+                  <select
+                    value={exercise.muscle_group}
+                    onChange={(event) => {
+                      const subgroups = getMuscleSubgroups(event.target.value)
+                      setExercise((current) => ({
+                        ...current,
+                        muscle_group: event.target.value,
+                        muscle_subgroup: subgroups[0]?.key || null,
+                      }))
+                      setSelectedSubgroup(subgroups[0]?.key || '')
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                  >
+                    {muscleGroups.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs text-zinc-400">Subgrupo muscular</span>
+                  <select
+                    value={exercise.muscle_subgroup}
+                    onChange={(event) => {
+                      setExercise((current) => ({ ...current, muscle_subgroup: event.target.value }))
+                      setSelectedSubgroup(event.target.value)
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                  >
+                    {getMuscleSubgroups(exercise.muscle_group).map(({ key, label }) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
             <label className="space-y-1">
               <span className="text-xs text-zinc-400">Data</span>
               <input
@@ -614,6 +846,23 @@ export default function TrainingTracker() {
           </button>
         </form>
       </div>
+
+      <Suspense fallback={<p className="text-sm text-zinc-500">Carregando progressão...</p>}>
+        <ExerciseProgress
+          exercises={exercises}
+          exerciseId={progressExerciseId}
+          onExerciseChange={setProgressExerciseId}
+          entries={progressExerciseId ? progressEntries : []}
+          loading={progressLoading}
+        />
+      </Suspense>
+
+      <ExerciseCatalog
+        exercises={exercises}
+        onChanged={refreshAfterCatalogChange}
+        onError={setError}
+        onNotice={setNotice}
+      />
 
       <section className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-zinc-800">
